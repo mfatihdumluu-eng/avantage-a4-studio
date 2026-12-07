@@ -85,8 +85,8 @@ def decorate(data):
     if not decor_ready(): raise ValueError('SDXL model missing: '+A.decor_model)
     terms=json.loads(data).get('ingredients','')
     if not isinstance(terms,str) or not terms.strip() or len(terms)>300: raise ValueError('Ingredients required (max 300 characters)')
-    positive='Photorealistic commercial food product photography, pure white seamless studio background, small realistic fresh food styling ingredients: '+terms+'. Place ingredients around far left and right edges and lower corners only, large completely empty white central area for a product package to be added later. Natural soft contact shadows, refined minimal composition, no packaging, no lettering.'
-    negative='text, logo, watermark, packaging, bottle, box, plate, clutter, objects in center, illustration, cartoon, CGI, artificial plastic food'
+    positive='High-end supermarket packshot photography, eye-level front view, pure white seamless studio background and white tabletop, realistic small food styling props: '+terms+'. A compact cluster at the bottom left and another at the bottom right, resting on the same horizontal white tabletop, props confined to the lowest quarter of the square, modest scale, sparse composition, soft natural contact shadows, realistic food texture. Entire upper three quarters and center must be empty pure white. No product, no packaging, no letters.'
+    negative='text, logo, watermark, packaging, bottle, box, plate, overhead view, flat lay, scattered repeating objects, oversized vegetables, dark or gray background, horizon line, objects in upper area, clutter, illustration, cartoon, CGI, artificial plastic food'
     workflow={
       '1':{'class_type':'CheckpointLoaderSimple','inputs':{'ckpt_name':A.decor_model}},
       '2':{'class_type':'CLIPTextEncode','inputs':{'clip':['1',1],'text':positive}},
