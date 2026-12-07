@@ -9,6 +9,7 @@ P.add_argument('--origin',required=True,help='Exact AVANTAGE web origin, e.g. ht
 P.add_argument('--comfy-port',type=int,default=8188)
 P.add_argument('--model',default='RealESRGAN_x4plus.safetensors')
 P.add_argument('--bg-model',default='birefnet.safetensors')
+P.add_argument('--decor-model',default='sd_xl_base_1.0.safetensors')
 A=P.parse_args()
 WEBHOOK=os.environ.get('AVANTAGE_ACTIVEPIECES_WEBHOOK','').strip()
 if WEBHOOK and (urlsplit(WEBHOOK).scheme!='https' or not urlsplit(WEBHOOK).hostname): P.error('Activepieces webhook must use HTTPS')
@@ -49,6 +50,9 @@ def upscale(b,operation='upscale'):
     workflow={'1':{'class_type':'LoadImage','inputs':{'image':inp}},'2':{'class_type':'UpscaleModelLoader','inputs':{'model_name':A.model}},'3':{'class_type':'ImageUpscaleWithModel','inputs':{'upscale_model':['2',0],'image':['1',0]}},'4':{'class_type':'SaveImage','inputs':{'images':['3',0],'filename_prefix':'AVANTAGE/upscale'}}}
     if operation=='remove-background':
         workflow={'1':{'class_type':'LoadImage','inputs':{'image':inp}},'2':{'class_type':'LoadBackgroundRemovalModel','inputs':{'bg_removal_name':A.bg_model}},'3':{'class_type':'RemoveBackground','inputs':{'image':['1',0],'bg_removal_model':['2',0]}},'5':{'class_type':'InvertMask','inputs':{'mask':['3',0]}},'6':{'class_type':'JoinImageWithAlpha','inputs':{'image':['1',0],'alpha':['5',0]}},'4':{'class_type':'SaveImage','inputs':{'images':['6',0],'filename_prefix':'AVANTAGE/background'}}}
+    return run_workflow(workflow)
+
+def run_workflow(workflow):
     job=call('/prompt',json.dumps({'prompt':workflow,'client_id':uuid.uuid4().hex}).encode())['prompt_id']
     until=time.monotonic()+900
     while time.monotonic()<until:
@@ -62,6 +66,25 @@ def upscale(b,operation='upscale'):
             if h.get('status',{}).get('completed'): raise ValueError('No image returned')
         time.sleep(2)
     raise ValueError('ComfyUI timeout; job may still be running')
+def decor_ready():
+    try: return A.decor_model in model_options('CheckpointLoaderSimple','ckpt_name')
+    except Exception: return False
+def decorate(data):
+    if not decor_ready(): raise ValueError('SDXL model missing: '+A.decor_model)
+    terms=json.loads(data).get('ingredients','')
+    if not isinstance(terms,str) or not terms.strip() or len(terms)>300: raise ValueError('Ingredients required (max 300 characters)')
+    positive='Photorealistic commercial food product photography, pure white seamless studio background, small realistic fresh food styling ingredients: '+terms+'. Place ingredients around far left and right edges and lower corners only, large completely empty white central area for a product package to be added later. Natural soft contact shadows, refined minimal composition, no packaging, no lettering.'
+    negative='text, logo, watermark, packaging, bottle, box, plate, clutter, objects in center, illustration, cartoon, CGI, artificial plastic food'
+    workflow={
+      '1':{'class_type':'CheckpointLoaderSimple','inputs':{'ckpt_name':A.decor_model}},
+      '2':{'class_type':'CLIPTextEncode','inputs':{'clip':['1',1],'text':positive}},
+      '3':{'class_type':'CLIPTextEncode','inputs':{'clip':['1',1],'text':negative}},
+      '5':{'class_type':'EmptyLatentImage','inputs':{'width':1024,'height':1024,'batch_size':1}},
+      '6':{'class_type':'KSampler','inputs':{'model':['1',0],'positive':['2',0],'negative':['3',0],'latent_image':['5',0],'seed':secrets.randbits(48),'steps':25,'cfg':6,'sampler_name':'euler','scheduler':'normal','denoise':1}},
+      '7':{'class_type':'VAEDecode','inputs':{'samples':['6',0],'vae':['1',2]}},
+      '4':{'class_type':'SaveImage','inputs':{'images':['7',0],'filename_prefix':'AVANTAGE/decor'}}
+    }
+    return run_workflow(workflow)
 class Handler(BaseHTTPRequestHandler):
     def allowed(self):
         return self.headers.get('Host')=='127.0.0.1:8765' and self.headers.get('Origin')==A.origin
@@ -84,18 +107,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.auth(): return self.reply(403,{'error':'Origin or token rejected'})
         if self.path!='/health': return self.reply(404,{'error':'Unknown path'})
-        try: self.reply(200,{'ready':A.model in models(),'model':A.model,'background_ready':A.bg_model in model_options('LoadBackgroundRemovalModel','bg_removal_name'),'activepieces_configured':bool(WEBHOOK)})
+        try: self.reply(200,{'ready':A.model in models(),'model':A.model,'background_ready':A.bg_model in model_options('LoadBackgroundRemovalModel','bg_removal_name'),'activepieces_configured':bool(WEBHOOK),'decor_ready':decor_ready()})
         except Exception as e: self.reply(503,{'error':str(e)})
     def do_POST(self):
         if not self.auth(): return self.reply(403,{'error':'Origin or token rejected'})
-        if self.path not in ('/upscale','/remove-background'): return self.reply(404,{'error':'Unknown path'})
+        if self.path not in ('/upscale','/remove-background','/decorate'): return self.reply(404,{'error':'Unknown path'})
         if not LOCK.acquire(False): return self.reply(409,{'error':'Local agent is busy'})
         operation=self.path[1:]; job_id=uuid.uuid4().hex
         try:
             n=int(self.headers.get('Content-Length','0'))
             if not 0<n<=20*1024*1024: raise ValueError('Image limit 20 MB')
-            result=upscale(self.rfile.read(n),operation)
-            threading.Thread(target=notify,args=('image.processed',operation,job_id),daemon=True).start()
+            if operation=='decorate' and n>4096: raise ValueError('Prompt too large')
+            result=decorate(self.rfile.read(n)) if operation=='decorate' else upscale(self.rfile.read(n),operation)
+            if operation!='decorate': threading.Thread(target=notify,args=('image.processed',operation,job_id),daemon=True).start()
             self.headers_out(200,'image/png'); self.wfile.write(result)
         except Exception as e: self.reply(502,{'error':str(e)})
         finally: LOCK.release()
