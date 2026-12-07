@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Loopback-only AVANTAGE bridge for a fixed ComfyUI upscale workflow."""
-import argparse, base64, hmac, json, secrets, time, uuid, threading
+"""Loopback-only AVANTAGE bridge for fixed ComfyUI workflows and optional Activepieces events."""
+import argparse, base64, hmac, json, secrets, time, uuid, threading, os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode, urlsplit
@@ -8,7 +8,10 @@ P=argparse.ArgumentParser()
 P.add_argument('--origin',required=True,help='Exact AVANTAGE web origin, e.g. https://example.com')
 P.add_argument('--comfy-port',type=int,default=8188)
 P.add_argument('--model',default='RealESRGAN_x4plus.safetensors')
+P.add_argument('--bg-model',default='birefnet.safetensors')
 A=P.parse_args()
+WEBHOOK=os.environ.get('AVANTAGE_ACTIVEPIECES_WEBHOOK','').strip()
+if WEBHOOK and (urlsplit(WEBHOOK).scheme!='https' or not urlsplit(WEBHOOK).hostname): P.error('Activepieces webhook must use HTTPS')
 u=urlsplit(A.origin)
 if u.scheme!='https' or not u.netloc or u.path or u.query or u.fragment or u.username: P.error('Use exact HTTPS origin without trailing slash')
 TOKEN=secrets.token_urlsafe(24)
@@ -21,9 +24,19 @@ def call(path,data=None,ctype='application/json',raw=False):
     if len(b)>50*1024*1024: raise ValueError('ComfyUI result exceeds 50 MB')
     return b if raw else json.loads(b)
 def models():
-    return call('/object_info/UpscaleModelLoader')['UpscaleModelLoader']['input']['required']['model_name'][0]
-def upscale(b):
-    if A.model not in models(): raise ValueError('Upscale model missing: '+A.model)
+    return model_options('UpscaleModelLoader','model_name')
+def model_options(node,key):
+    value=call('/object_info/'+node)[node]['input']['required'][key]
+    return value[1].get('options',[]) if value[0]=='COMBO' else value[0]
+def notify(event,operation,job_id):
+    if not WEBHOOK: return
+    try:
+        req=Request(WEBHOOK,data=json.dumps({'event':event,'operation':operation,'job_id':job_id,'source':'avantage-local-agent'}).encode(),headers={'Content-Type':'application/json'})
+        with urlopen(req,timeout=8) as response: response.read(1024)
+    except Exception: print('Activepieces notification failed; local result unaffected',flush=True)
+def upscale(b,operation='upscale'):
+    if operation=='upscale' and A.model not in models(): raise ValueError('Upscale model missing: '+A.model)
+    if operation=='remove-background' and A.bg_model not in model_options('LoadBackgroundRemovalModel','bg_removal_name'): raise ValueError('Background removal model missing: '+A.bg_model)
     if b.startswith(b'\x89PNG\r\n\x1a\n'): ext='png'; mime='image/png'
     elif b.startswith(b'\xff\xd8'): ext='jpg'; mime='image/jpeg'
     elif b[:4]==b'RIFF' and b[8:12]==b'WEBP': ext='webp'; mime='image/webp'
@@ -34,6 +47,8 @@ def upscale(b):
     uploaded=call('/upload/image',data,'multipart/form-data; boundary='+boundary)
     inp='/'.join(filter(None,[uploaded.get('subfolder'),uploaded['name']]))
     workflow={'1':{'class_type':'LoadImage','inputs':{'image':inp}},'2':{'class_type':'UpscaleModelLoader','inputs':{'model_name':A.model}},'3':{'class_type':'ImageUpscaleWithModel','inputs':{'upscale_model':['2',0],'image':['1',0]}},'4':{'class_type':'SaveImage','inputs':{'images':['3',0],'filename_prefix':'AVANTAGE/upscale'}}}
+    if operation=='remove-background':
+        workflow={'1':{'class_type':'LoadImage','inputs':{'image':inp}},'2':{'class_type':'LoadBackgroundRemovalModel','inputs':{'bg_removal_name':A.bg_model}},'3':{'class_type':'RemoveBackground','inputs':{'image':['1',0],'bg_removal_model':['2',0]}},'5':{'class_type':'InvertMask','inputs':{'mask':['3',0]}},'6':{'class_type':'JoinImageWithAlpha','inputs':{'image':['1',0],'alpha':['5',0]}},'4':{'class_type':'SaveImage','inputs':{'images':['6',0],'filename_prefix':'AVANTAGE/background'}}}
     job=call('/prompt',json.dumps({'prompt':workflow,'client_id':uuid.uuid4().hex}).encode())['prompt_id']
     until=time.monotonic()+900
     while time.monotonic()<until:
@@ -69,16 +84,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.auth(): return self.reply(403,{'error':'Origin or token rejected'})
         if self.path!='/health': return self.reply(404,{'error':'Unknown path'})
-        try: self.reply(200,{'ready':A.model in models(),'model':A.model})
+        try: self.reply(200,{'ready':A.model in models(),'model':A.model,'background_ready':A.bg_model in model_options('LoadBackgroundRemovalModel','bg_removal_name'),'activepieces_configured':bool(WEBHOOK)})
         except Exception as e: self.reply(503,{'error':str(e)})
     def do_POST(self):
         if not self.auth(): return self.reply(403,{'error':'Origin or token rejected'})
-        if self.path!='/upscale': return self.reply(404,{'error':'Unknown path'})
+        if self.path not in ('/upscale','/remove-background'): return self.reply(404,{'error':'Unknown path'})
         if not LOCK.acquire(False): return self.reply(409,{'error':'Local agent is busy'})
+        operation=self.path[1:]; job_id=uuid.uuid4().hex
         try:
             n=int(self.headers.get('Content-Length','0'))
             if not 0<n<=20*1024*1024: raise ValueError('Image limit 20 MB')
-            result=upscale(self.rfile.read(n))
+            result=upscale(self.rfile.read(n),operation)
+            threading.Thread(target=notify,args=('image.processed',operation,job_id),daemon=True).start()
             self.headers_out(200,'image/png'); self.wfile.write(result)
         except Exception as e: self.reply(502,{'error':str(e)})
         finally: LOCK.release()
