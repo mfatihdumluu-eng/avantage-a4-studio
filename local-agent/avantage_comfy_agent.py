@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Loopback-only AVANTAGE bridge for a fixed ComfyUI upscale workflow."""
+import argparse, base64, hmac, json, secrets, time, uuid, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.request import Request, urlopen
+from urllib.parse import urlencode, urlsplit
+P=argparse.ArgumentParser()
+P.add_argument('--origin',required=True,help='Exact AVANTAGE web origin, e.g. https://example.com')
+P.add_argument('--comfy-port',type=int,default=8188)
+P.add_argument('--model',default='RealESRGAN_x4plus.safetensors')
+A=P.parse_args()
+u=urlsplit(A.origin)
+if u.scheme!='https' or not u.netloc or u.path or u.query or u.fragment or u.username: P.error('Use exact HTTPS origin without trailing slash')
+TOKEN=secrets.token_urlsafe(24)
+BASE='http://127.0.0.1:'+str(A.comfy_port)
+LOCK=threading.Lock()
+def call(path,data=None,ctype='application/json',raw=False):
+    req=Request(BASE+path,data=data,headers={'Content-Type':ctype})
+    with urlopen(req,timeout=45) as r:
+        b=r.read(50*1024*1024+1)
+    if len(b)>50*1024*1024: raise ValueError('ComfyUI result exceeds 50 MB')
+    return b if raw else json.loads(b)
+def models():
+    return call('/object_info/UpscaleModelLoader')['UpscaleModelLoader']['input']['required']['model_name'][0]
+def upscale(b):
+    if A.model not in models(): raise ValueError('Upscale model missing: '+A.model)
+    if b.startswith(b'\x89PNG\r\n\x1a\n'): ext='png'; mime='image/png'
+    elif b.startswith(b'\xff\xd8'): ext='jpg'; mime='image/jpeg'
+    elif b[:4]==b'RIFF' and b[8:12]==b'WEBP': ext='webp'; mime='image/webp'
+    else: raise ValueError('Only PNG, JPEG or WebP')
+    name='avantage_'+uuid.uuid4().hex+'.'+ext
+    boundary=uuid.uuid4().hex
+    data=(f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{name}"\r\nContent-Type: {mime}\r\n\r\n'.encode()+b+f'\r\n--{boundary}--\r\n'.encode())
+    uploaded=call('/upload/image',data,'multipart/form-data; boundary='+boundary)
+    inp='/'.join(filter(None,[uploaded.get('subfolder'),uploaded['name']]))
+    workflow={'1':{'class_type':'LoadImage','inputs':{'image':inp}},'2':{'class_type':'UpscaleModelLoader','inputs':{'model_name':A.model}},'3':{'class_type':'ImageUpscaleWithModel','inputs':{'upscale_model':['2',0],'image':['1',0]}},'4':{'class_type':'SaveImage','inputs':{'images':['3',0],'filename_prefix':'AVANTAGE/upscale'}}}
+    job=call('/prompt',json.dumps({'prompt':workflow,'client_id':uuid.uuid4().hex}).encode())['prompt_id']
+    until=time.monotonic()+900
+    while time.monotonic()<until:
+        h=call('/history/'+job).get(job)
+        if h:
+            if h.get('status',{}).get('status_str')=='error': raise ValueError('ComfyUI execution failed; inspect ComfyUI queue')
+            images=h.get('outputs',{}).get('4',{}).get('images',[])
+            if images:
+                im=images[0]
+                return call('/view?'+urlencode({k:im[k] for k in ('filename','subfolder','type')}),raw=True)
+            if h.get('status',{}).get('completed'): raise ValueError('No image returned')
+        time.sleep(2)
+    raise ValueError('ComfyUI timeout; job may still be running')
+class Handler(BaseHTTPRequestHandler):
+    def allowed(self):
+        return self.headers.get('Host')=='127.0.0.1:8765' and self.headers.get('Origin')==A.origin
+    def headers_out(self,code,kind):
+        self.send_response(code)
+        if self.allowed():
+            self.send_header('Access-Control-Allow-Origin',A.origin)
+            self.send_header('Access-Control-Allow-Private-Network','true')
+            self.send_header('Access-Control-Allow-Headers','Content-Type, X-Avantage-Token')
+            self.send_header('Access-Control-Allow-Methods','GET, POST, OPTIONS')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('Content-Type',kind)
+        self.end_headers()
+    def reply(self,code,obj):
+        self.headers_out(code,'application/json'); self.wfile.write(json.dumps(obj).encode())
+    def auth(self):
+        return self.allowed() and hmac.compare_digest(self.headers.get('X-Avantage-Token',''),TOKEN)
+    def do_OPTIONS(self):
+        self.headers_out(204 if self.allowed() else 403,'text/plain')
+    def do_GET(self):
+        if not self.auth(): return self.reply(403,{'error':'Origin or token rejected'})
+        if self.path!='/health': return self.reply(404,{'error':'Unknown path'})
+        try: self.reply(200,{'ready':A.model in models(),'model':A.model})
+        except Exception as e: self.reply(503,{'error':str(e)})
+    def do_POST(self):
+        if not self.auth(): return self.reply(403,{'error':'Origin or token rejected'})
+        if self.path!='/upscale': return self.reply(404,{'error':'Unknown path'})
+        if not LOCK.acquire(False): return self.reply(409,{'error':'Local agent is busy'})
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<=20*1024*1024: raise ValueError('Image limit 20 MB')
+            result=upscale(self.rfile.read(n))
+            self.headers_out(200,'image/png'); self.wfile.write(result)
+        except Exception as e: self.reply(502,{'error':str(e)})
+        finally: LOCK.release()
+print('AVANTAGE Local Agent: http://127.0.0.1:8765',flush=True)
+print('Browser token (valid until restart): '+TOKEN,flush=True)
+ThreadingHTTPServer(('127.0.0.1',8765),Handler).serve_forever()
