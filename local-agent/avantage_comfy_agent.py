@@ -18,6 +18,9 @@ if u.scheme!='https' or not u.netloc or u.path or u.query or u.fragment or u.use
 TOKEN=secrets.token_urlsafe(24)
 BASE='http://127.0.0.1:'+str(A.comfy_port)
 LOCK=threading.Lock()
+PROGRESS={'stage':'idle','percent':0,'job':None}
+def progress(stage,percent,job=None):
+    PROGRESS.update(stage=stage,percent=percent,job=job)
 def call(path,data=None,ctype='application/json',raw=False):
     req=Request(BASE+path,data=data,headers={'Content-Type':ctype})
     with urlopen(req,timeout=45) as r:
@@ -53,14 +56,23 @@ def upscale(b,operation='upscale'):
     return run_workflow(workflow)
 
 def run_workflow(workflow):
+    progress('submitting',20)
     job=call('/prompt',json.dumps({'prompt':workflow,'client_id':uuid.uuid4().hex}).encode())['prompt_id']
+    progress('queued',30,job)
     until=time.monotonic()+900
     while time.monotonic()<until:
         h=call('/history/'+job).get(job)
+        if not h:
+            try:
+                q=call('/queue')
+                if any(len(x)>1 and x[1]==job for x in q.get('queue_running',[])): progress('running',50,job)
+                elif any(len(x)>1 and x[1]==job for x in q.get('queue_pending',[])): progress('queued',30,job)
+            except Exception: pass
         if h:
             if h.get('status',{}).get('status_str')=='error': raise ValueError('ComfyUI execution failed; inspect ComfyUI queue')
             images=h.get('outputs',{}).get('4',{}).get('images',[])
             if images:
+                progress('downloading',90,job)
                 im=images[0]
                 return call('/view?'+urlencode({k:im[k] for k in ('filename','subfolder','type')}),raw=True)
             if h.get('status',{}).get('completed'): raise ValueError('No image returned')
@@ -106,6 +118,7 @@ class Handler(BaseHTTPRequestHandler):
         self.headers_out(204 if self.allowed() else 403,'text/plain')
     def do_GET(self):
         if not self.auth(): return self.reply(403,{'error':'Origin or token rejected'})
+        if self.path=='/progress': return self.reply(200,dict(PROGRESS))
         if self.path!='/health': return self.reply(404,{'error':'Unknown path'})
         try: self.reply(200,{'ready':A.model in models(),'model':A.model,'background_ready':A.bg_model in model_options('LoadBackgroundRemovalModel','bg_removal_name'),'activepieces_configured':bool(WEBHOOK),'decor_ready':decor_ready()})
         except Exception as e: self.reply(503,{'error':str(e)})
@@ -114,14 +127,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.path not in ('/upscale','/remove-background','/decorate'): return self.reply(404,{'error':'Unknown path'})
         if not LOCK.acquire(False): return self.reply(409,{'error':'Local agent is busy'})
         operation=self.path[1:]; job_id=uuid.uuid4().hex
+        progress('checking',10)
         try:
             n=int(self.headers.get('Content-Length','0'))
             if not 0<n<=20*1024*1024: raise ValueError('Image limit 20 MB')
             if operation=='decorate' and n>4096: raise ValueError('Prompt too large')
             result=decorate(self.rfile.read(n)) if operation=='decorate' else upscale(self.rfile.read(n),operation)
             if operation!='decorate': threading.Thread(target=notify,args=('image.processed',operation,job_id),daemon=True).start()
+            progress('complete',100)
             self.headers_out(200,'image/png'); self.wfile.write(result)
-        except Exception as e: self.reply(502,{'error':str(e)})
+        except Exception as e:
+            progress('error',0)
+            self.reply(502,{'error':str(e)})
         finally: LOCK.release()
 print('AVANTAGE Local Agent: http://127.0.0.1:8765',flush=True)
 print('Browser token (valid until restart): '+TOKEN,flush=True)
