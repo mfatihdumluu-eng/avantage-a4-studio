@@ -1,0 +1,23 @@
+<style>
+#overview{background:#152535;color:white;padding:22px;border-radius:18px;margin:16px 0}
+#overview button,#overview input,#overview select{padding:10px;border:0;border-radius:8px;margin:4px;font:inherit}
+#overview button{background:#ffde62;color:#152535;cursor:pointer}
+#stores,#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;margin:16px 0}
+#stores article,#cards article{padding:16px;border-radius:12px;background:white;color:#162636;display:grid;gap:8px}
+#stores small{color:#576572}#liveImage{width:100%;max-height:65vh;object-fit:contain}
+#cards article{break-inside:avoid;border:2px solid #981528;text-align:center}
+@media print{body:has(#cards article) *{visibility:hidden}#cards,#cards *{visibility:visible!important}#cards{position:absolute;inset:0 auto auto 0;width:100%;grid-template-columns:1fr 1fr}}
+</style>
+<section hidden id="overview">
+<small>AVANTAGE &nbsp; / &nbsp; V18 TEST</small>
+<h2>Şube özeti</h2><button id="reloadStores">Durumu yenile</button><span id="summary" role="status"></span>
+<div id="stores"></div>
+<button id="giftLink">Gift Card Studio</button><button id="viewer" hidden>Canlı ekran</button>
+<section id="live" hidden><h3>Yalnızca görüntüleme · Kullanıcı onayı gerekli</h3>
+<select id="targets" aria-label="Cihaz"></select><button id="ask">Paylaşım iste</button><button id="finish">Sonlandır</button>
+<p id="signal" role="status"></p><img hidden id="liveImage" alt="Paylaşılan ekran"></section>
+<section id="gift" hidden><h3>Test kartı oluştur</h3>
+<label>Değer (€)<input type="number" id="amount" min="1" max="500" value="25"></label>
+<label>Adet<input id="countCards" type="number" min="1" max="50" value="1"></label>
+<button id="generate">Kartları hazırla</button><button id="printCards" disabled>Yazdır</button>
+<p id="cardStatus" role="status"></p><div id="cards"></div></section></section>
