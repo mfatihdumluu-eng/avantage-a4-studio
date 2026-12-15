@@ -20,6 +20,7 @@ for file in ['merkez.html','studio-v17.html','depo-siparis.html']:
     if '<head>' not in s: patch('<html lang="tr">','<html lang="tr"><head>')
     patch('<head>',"""<head><meta http-equiv="Content-Security-Policy" content="connect-src 'self' http://127.0.0.1:54321; frame-src 'self'">"""+'<script>'+ (root/'access.js').read_text()+'</script>')
     if file=='merkez.html':
+        patch('</body>',(root/'layout.html').read_text()+'</body>')
         patch('https://display-pilot-pilot.up.railway.app',"")
         patch('https://www.bsa-pos.com/tv/avantage/','/test-media/')
         patch('href="https://mfatihdumluu-eng.github.io/invoice-control/"','aria-disabled="true"');patch('Fatura kontrolünü aç →','Test bağlantısı yapılandırılmadı')
