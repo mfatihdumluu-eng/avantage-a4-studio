@@ -33,7 +33,7 @@ async function refreshStores(){
     ui('span',!rows?'Durum alınamadı':list.length?n+' / '+list.length+' çevrimiçi':'Cihaz eşleşmesi yok'));
   return card;
  }));
- $('summary').textContent=rows?' '+online+' / 9 şubede bağlantı · '+(rows.length-matched)+' eşleşmeyen cihaz':' Bağlantı hatası';
+ $('summary').textContent=rows?' '+online+' / 9 şube çevrimiçi'+(rows.length>matched?' · '+(rows.length-matched)+' eşleşmeyen cihaz':''):' Bağlantı hatası';
 }
 $('reloadStores').onclick=refreshStores;
 async function screenCall(path,body={},token){
