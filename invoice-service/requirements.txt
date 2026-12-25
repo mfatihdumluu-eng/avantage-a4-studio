@@ -1,0 +1,4 @@
+fastapi
+uvicorn
+python-multipart
+paddleocr[doc-parser]
