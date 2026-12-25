@@ -1,6 +1,6 @@
 fastapi
 uvicorn
 python-multipart
-paddleocr[doc-parser]
+paddleocr[doc-parser]==3.6.0
 
 psycopg[binary]
