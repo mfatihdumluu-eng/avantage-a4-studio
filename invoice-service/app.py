@@ -17,7 +17,7 @@ def recognize(path):
     with lock:
         if pipeline is None:
             from paddleocr import PaddleOCRVL
-            pipeline = PaddleOCRVL()
+            pipeline = PaddleOCRVL(pipeline_version="v1.6", device="cpu")
         return [r.json for r in pipeline.predict(input=path)]
 
 @app.get("/")
