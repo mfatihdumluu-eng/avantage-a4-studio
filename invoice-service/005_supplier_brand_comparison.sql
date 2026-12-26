@@ -4,3 +4,4 @@ CREATE TABLE IF NOT EXISTS supplier_field_observations (id bigint GENERATED ALWA
 CREATE TABLE IF NOT EXISTS product_comparison_families (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,name text NOT NULL UNIQUE,base_unit text NOT NULL CHECK(base_unit IN ('kg','l','piece')));
 CREATE TABLE IF NOT EXISTS product_comparison_members (family_id bigint REFERENCES product_comparison_families(id),product_id bigint REFERENCES product_catalog(id),base_quantity numeric(18,6) NOT NULL CHECK(base_quantity>0),review_status text NOT NULL DEFAULT 'pending' CHECK(review_status IN ('pending','accepted','rejected')),PRIMARY KEY(family_id,product_id));
 CREATE INDEX IF NOT EXISTS product_name_search_idx ON product_catalog USING gin(to_tsvector('simple',name));
+
