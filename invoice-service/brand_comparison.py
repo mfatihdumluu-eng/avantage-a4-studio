@@ -15,18 +15,20 @@ def candidates(product_id):
         """,(product_id,))
         return cur.fetchall()
 
+from research import classify, SELECT_COLUMNS
+
 def compare_family(family_id,date_from,date_to):
     if date_from>date_to:
         raise ValueError("Invalid date range")
     with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("""
-        SELECT p.*, f.base_unit,m.base_quantity,
-          p.net_unit_price/m.base_quantity AS normalized_price
+        cur.execute(f"""
+        SELECT {SELECT_COLUMNS}, f.base_unit
         FROM approved_invoice_price_search p
         JOIN product_comparison_members m ON m.product_id=p.product_id
         JOIN product_comparison_families f ON f.id=m.family_id
+        LEFT JOIN invoice_price_basis b ON b.observation_id=p.observation_id
         WHERE f.id=%s AND m.review_status='accepted'
           AND p.invoice_date BETWEEN %s AND %s
-        ORDER BY p.currency,normalized_price,p.invoice_date DESC
+        ORDER BY p.invoice_date DESC
         """,(family_id,date_from,date_to))
-        return cur.fetchall()
+        return classify(cur.fetchall(), family=True)
