@@ -1,0 +1,22 @@
+-- Additive migration for the isolated test branch. Apply after 005.
+ALTER TABLE invoice_documents ADD COLUMN IF NOT EXISTS storage_key text;
+ALTER TABLE invoice_documents ADD COLUMN IF NOT EXISTS content_type text;
+ALTER TABLE invoice_documents ADD COLUMN IF NOT EXISTS error_message text;
+ALTER TABLE invoice_documents ADD COLUMN IF NOT EXISTS started_at timestamptz;
+ALTER TABLE invoice_documents ADD COLUMN IF NOT EXISTS completed_at timestamptz;
+ALTER TABLE invoice_documents ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
+ALTER TABLE invoice_documents ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'upload';
+ALTER TABLE invoice_lines ADD COLUMN IF NOT EXISTS normalized_quantity numeric(18,6);
+ALTER TABLE invoice_lines ADD COLUMN IF NOT EXISTS units_per_invoice_unit numeric(18,6);
+ALTER TABLE invoice_lines ADD COLUMN IF NOT EXISTS source_page integer;
+ALTER TABLE invoice_metadata ADD COLUMN IF NOT EXISTS currency char(3) NOT NULL DEFAULT 'EUR';
+ALTER TABLE invoice_metadata ADD COLUMN IF NOT EXISTS subtotal numeric(18,2);
+ALTER TABLE invoice_metadata ADD COLUMN IF NOT EXISTS vat_total numeric(18,2);
+ALTER TABLE invoice_metadata ADD COLUMN IF NOT EXISTS grand_total numeric(18,2);
+ALTER TABLE scan_schedules ADD COLUMN IF NOT EXISTS last_enqueued_date date;
+ALTER TABLE scan_jobs ADD COLUMN IF NOT EXISTS result jsonb;
+ALTER TABLE mail_accounts ADD COLUMN IF NOT EXISTS uid_validity text;
+ALTER TABLE mail_accounts ADD COLUMN IF NOT EXISTS last_uid bigint NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX IF NOT EXISTS scan_jobs_one_active ON scan_jobs(account_id) WHERE status IN ('pending','running');
+CREATE INDEX IF NOT EXISTS invoice_pending_idx ON invoice_documents(id) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS invoice_metadata_search_idx ON invoice_metadata(supplier_id,invoice_date,branch_code);
