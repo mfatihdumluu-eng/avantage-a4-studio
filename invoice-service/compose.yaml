@@ -1,0 +1,29 @@
+services:
+  web:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      OCR_API_TOKEN: ${OCR_API_TOKEN:?Set OCR_API_TOKEN}
+      DOCUMENT_DIR: /data/documents
+    ports:
+      - '127.0.0.1:8000:8000'
+    volumes:
+      - documents:/data/documents
+  worker:
+    build: .
+    restart: unless-stopped
+    command: [python, worker.py]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set direct DATABASE_URL}
+      MAIL_ACCOUNTS_JSON: ${MAIL_ACCOUNTS_JSON:-[]}
+      DOCUMENT_DIR: /data/documents
+      OCR_DEVICE: ${OCR_DEVICE:-cpu}
+    volumes:
+      - documents:/data/documents
+      - model_cache:/home/appuser/.paddlex
+      - hf_cache:/home/appuser/.cache
+volumes:
+  documents:
+  model_cache:
+  hf_cache:
