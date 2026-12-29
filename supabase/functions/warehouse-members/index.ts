@@ -11,6 +11,25 @@ try{const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_S
 const {data:{user},error:authError}=await db.auth.getUser(token);if(authError||!user)return reply({error:'Oturum doğrulanamadı. Çıkış yapıp yeniden giriş yapın.'},401);if(user.email?.toLowerCase()!=='mfatihdumluu@gmail.com'||!user.email_confirmed_at)return reply({error:'Bu işlem doğrulanmış Super Admin hesabını gerektirir.'},403);
 const {data:owner}=await db.from('studio_members').select('role,active,warehouse_deleted_at').eq('user_id',user.id).maybeSingle();if(!owner?.active||owner.warehouse_deleted_at||owner.role!=='super_admin')return reply({error:'Yetkiniz yok'},403);
 const b=await req.json();
+if(b.action==='switchSession'){
+const id=String(b.user_id||'');if(!/^[0-9a-f-]{36}$/i.test(id)||id===user.id)return reply({error:'Geçerli farklı bir kullanıcı seçin.'},400);
+const {data:target,error:targetError}=await db.from('studio_members').select('user_id,username,role,active,warehouse_deleted_at').eq('user_id',id).maybeSingle();
+if(targetError||!target?.active||target.warehouse_deleted_at||!['user','warehouse_manager','admin'].includes(target.role))return reply({error:'Bu kullanıcıya geçiş yapılamaz.'},403);
+const {data:account,error:accountError}=await db.auth.admin.getUserById(id);
+if(accountError||!account.user?.email||account.user.app_metadata?.warehouse_account!==true||!account.user.email_confirmed_at)return reply({error:'Yalnızca aktif depo sistemi hesaplarına geçilebilir.'},403);
+const {data:link,error:linkError}=await db.auth.admin.generateLink({type:'magiclink',email:account.user.email});
+if(linkError||!link?.properties?.hashed_token||link.user?.id!==id)return reply({error:'Güvenli kullanıcı oturumu oluşturulamadı. '+(linkError?.message||'')},500);
+const anon=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_ANON_KEY')!,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+const {data:verified,error:verifyError}=await anon.auth.verifyOtp({token_hash:link.properties.hashed_token,type:'email'});
+if(verifyError||!verified.session||verified.user?.id!==id)return reply({error:'Kullanıcı oturumu doğrulanamadı. '+(verifyError?.message||'')},500);
+const raw=verified.session.access_token.split('.')[1];const payload=JSON.parse(atob(raw.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(raw.length/4)*4,'=')));
+if(!payload.session_id){await anon.auth.signOut({scope:'local'});return reply({error:'Oturum denetim kaydı oluşturulamadı.'},500)}
+const {data:audit,error:auditError}=await db.from('warehouse_delegation_audit').insert({actor_id:user.id,target_id:id,target_username:target.username||id,target_role:target.role,auth_session_id:payload.session_id}).select('id').single();
+if(auditError||!audit){await anon.auth.signOut({scope:'local'});return reply({error:'Oturum denetim kaydı oluşturulamadı.'},500)}
+return reply({ok:true,audit_id:audit.id,access_token:verified.session.access_token,refresh_token:verified.session.refresh_token,target:{id,username:target.username,role:target.role}});
+}
+if(b.action==='endSwitch'){const id=String(b.audit_id||'');if(!/^[0-9a-f-]{36}$/i.test(id))return reply({error:'Geçersiz oturum'},400);const {error}=await db.from('warehouse_delegation_audit').update({ended_at:new Date().toISOString()}).eq('id',id).eq('actor_id',user.id).is('ended_at',null);if(error)return reply({error:'Oturum kaydı güncellenemedi.'},500);return reply({ok:true})}
+
 if(b.action==='list'){const {data,error}=await db.from('studio_members').select('user_id,role,active,username,warehouse_branch,warehouse_deleted_at,warehouse_permissions,created_at').in('role',['user','warehouse_manager','admin','super_admin']).is('warehouse_deleted_at',null).order('created_at',{ascending:false}).limit(300);if(error)throw error;return reply({ok:true,list:data})}
 if(b.action==='create'){const username=String(b.username||'').trim().toLowerCase(),password=String(b.password||''),role=String(b.role||''),branch=role==='user'?String(b.branch||''):null,emailInput=String(b.email||'').trim().toLowerCase();
 if(!/^[a-z0-9._-]{3,64}$/.test(username))return reply({error:'Kullanıcı adı 3–64 karakter; a-z, 0-9, nokta, tire ve alt çizgi.'});if(password.length<12||password.length>128)return reply({error:'Şifre 12–128 karakter olmalı.'});if(!['user','warehouse_manager','admin'].includes(role)|| (role==='user'&&!branches.includes(branch!)))return reply({error:'Geçerli rol ve market seçin.'});
