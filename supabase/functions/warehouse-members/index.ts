@@ -1,5 +1,5 @@
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.4';
-const allowed=new Set(['https://avantage-depo-siparis-dev-fatihs-projects-2b0a159d.vercel.app','https://mfatihdumluu-eng.github.io']);
+const allowed=new Set(['https://avantage-depo-siparis-dev.vercel.app','https://avantage-depo-siparis-dev-fatihs-projects-2b0a159d.vercel.app','https://mfatihdumluu-eng.github.io']);
 const headersFor=(req:Request)=>({'Access-Control-Allow-Origin':allowed.has(req.headers.get('origin')||'')?req.headers.get('origin')!:'https://avantage-depo-siparis-dev-fatihs-projects-2b0a159d.vercel.app','Vary':'Origin','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info','Access-Control-Allow-Methods':'POST, OPTIONS','Content-Type':'application/json','Cache-Control':'no-store'});
 const permissionKeys=['catalog','bulk_import','place_orders','review_orders','view_all_orders','send_messages','reply_messages'];
 function parsePermissions(v:unknown){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('Yetkiler geçersiz');const obj=v as Record<string,unknown>;if(Object.keys(obj).some(k=>!permissionKeys.includes(k))||permissionKeys.some(k=>typeof obj[k]!=='boolean'))throw Error('Tüm yetkiler açık veya kapalı olmalı');return Object.fromEntries(permissionKeys.map(k=>[k,obj[k]]))}
@@ -8,8 +8,8 @@ Deno.serve(async(req:Request)=>{
 const headers=headersFor(req);const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers});
 if(req.method==='OPTIONS')return new Response(null,{headers});if(req.method!=='POST')return reply({error:'Geçersiz istek'},405);
 try{const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth:{persistSession:false,autoRefreshToken:false}});const token=req.headers.get('authorization')?.replace(/^Bearer /i,'');if(!token)return reply({error:'Giriş gerekli'},401);
-const {data:{user},error:authError}=await db.auth.getUser(token);if(authError||!user||user.email?.toLowerCase()!=='mfatihdumluu@gmail.com'||!user.email_confirmed_at)return reply({error:'Yetkiniz yok'},403);
-const {data:owner}=await db.from('studio_members').select('role,active').eq('user_id',user.id).maybeSingle();if(!owner?.active||owner.role!=='super_admin')return reply({error:'Yetkiniz yok'},403);
+const {data:{user},error:authError}=await db.auth.getUser(token);if(authError||!user)return reply({error:'Oturum doğrulanamadı. Çıkış yapıp yeniden giriş yapın.'},401);if(user.email?.toLowerCase()!=='mfatihdumluu@gmail.com'||!user.email_confirmed_at)return reply({error:'Bu işlem doğrulanmış Super Admin hesabını gerektirir.'},403);
+const {data:owner}=await db.from('studio_members').select('role,active,warehouse_deleted_at').eq('user_id',user.id).maybeSingle();if(!owner?.active||owner.warehouse_deleted_at||owner.role!=='super_admin')return reply({error:'Yetkiniz yok'},403);
 const b=await req.json();
 if(b.action==='list'){const {data,error}=await db.from('studio_members').select('user_id,role,active,username,warehouse_branch,warehouse_deleted_at,warehouse_permissions,created_at').in('role',['user','warehouse_manager','super_admin']).order('created_at',{ascending:false}).limit(300);if(error)throw error;return reply({ok:true,list:data})}
 if(b.action==='create'){const username=String(b.username||'').trim().toLowerCase(),password=String(b.password||''),role=String(b.role||''),branch=role==='user'?String(b.branch||''):null,emailInput=String(b.email||'').trim().toLowerCase();
