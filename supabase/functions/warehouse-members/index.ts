@@ -1,0 +1,29 @@
+import {createClient} from 'https://esm.sh/@supabase/supabase-js@2.49.4';
+const allowed=new Set(['https://avantage-depo-siparis-dev-fatihs-projects-2b0a159d.vercel.app','https://mfatihdumluu-eng.github.io']);
+const headersFor=(req:Request)=>({'Access-Control-Allow-Origin':allowed.has(req.headers.get('origin')||'')?req.headers.get('origin')!:'https://avantage-depo-siparis-dev-fatihs-projects-2b0a159d.vercel.app','Vary':'Origin','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info','Access-Control-Allow-Methods':'POST, OPTIONS','Content-Type':'application/json','Cache-Control':'no-store'});
+const branches=['Dordrecht Wielwijk','Dordrecht Merwedepolder Oost','Schiedam','Utrecht','Breda','Bergen op Zoom','Gorinchem','Tilburg','Eindhoven'];
+Deno.serve(async(req:Request)=>{
+const headers=headersFor(req);const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers});
+if(req.method==='OPTIONS')return new Response(null,{headers});if(req.method!=='POST')return reply({error:'Geçersiz istek'},405);
+try{const db=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth:{persistSession:false,autoRefreshToken:false}});const token=req.headers.get('authorization')?.replace(/^Bearer /i,'');if(!token)return reply({error:'Giriş gerekli'},401);
+const {data:{user},error:authError}=await db.auth.getUser(token);if(authError||!user||user.email?.toLowerCase()!=='mfatihdumluu@gmail.com'||!user.email_confirmed_at)return reply({error:'Yetkiniz yok'},403);
+const {data:owner}=await db.from('studio_members').select('role,active').eq('user_id',user.id).maybeSingle();if(!owner?.active||owner.role!=='super_admin')return reply({error:'Yetkiniz yok'},403);
+const b=await req.json();
+if(b.action==='list'){const {data,error}=await db.from('studio_members').select('user_id,role,active,username,warehouse_branch,warehouse_deleted_at,created_at').in('role',['user','warehouse_manager','super_admin']).order('created_at',{ascending:false}).limit(300);if(error)throw error;return reply({ok:true,list:data})}
+if(b.action==='create'){const username=String(b.username||'').trim().toLowerCase(),password=String(b.password||''),role=String(b.role||''),branch=role==='user'?String(b.branch||''):null,emailInput=String(b.email||'').trim().toLowerCase();
+if(!/^[a-z0-9._-]{3,64}$/.test(username))return reply({error:'Kullanıcı adı 3–64 karakter; a-z, 0-9, nokta, tire ve alt çizgi.'});if(password.length<12||password.length>128)return reply({error:'Şifre 12–128 karakter olmalı.'});if(!['user','warehouse_manager'].includes(role)|| (role==='user'&&!branches.includes(branch!)))return reply({error:'Geçerli rol ve market seçin.'});
+if(emailInput&&(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailInput)||emailInput.length>254||emailInput==='mfatihdumluu@gmail.com'))return reply({error:'Geçerli farklı bir e-posta girin.'});
+const {data:exists,error:look}=await db.from('studio_members').select('user_id').eq('username',username).maybeSingle();if(look)throw look;if(exists)return reply({error:'Bu kullanıcı adı zaten kullanımda.'});
+const email=emailInput||crypto.randomUUID()+'@warehouse.avantage.invalid';
+const {data:newUser,error}=await db.auth.admin.createUser({email,password,email_confirm:true,app_metadata:{warehouse_account:true}});if(error||!newUser.user)return reply({error:error?.message||'Hesap oluşturulamadı.'});
+const {error:me}=await db.from('studio_members').insert({user_id:newUser.user.id,role,active:true,username,warehouse_branch:branch});
+if(me){await db.auth.admin.deleteUser(newUser.user.id);return reply({error:'Üye kaydı oluşturulamadı: '+me.message})}return reply({ok:true});
+}
+if(!['disable','enable','delete','restore','resetPassword'].includes(b.action))return reply({error:'Geçersiz işlem'},400);
+const id=String(b.user_id||'');if(id===user.id||!id)return reply({error:'Super Admin hesabı korunuyor.'});
+const {data:target,error:targetError}=await db.from('studio_members').select('role,active,warehouse_deleted_at').eq('user_id',id).maybeSingle();if(targetError||!target||!['user','warehouse_manager'].includes(target.role))return reply({error:'Bu kullanıcı yönetilemez.'});
+if(b.action==='resetPassword'){let password=String(b.password||'');if(password.length<12||password.length>128||target.warehouse_deleted_at)return reply({error:'Aktif kullanıcı için 12–128 karakterli şifre girin.'});const {error}=await db.auth.admin.updateUserById(id,{password});if(error)return reply({error:error.message});return reply({ok:true})}
+let patch:Record<string,unknown>;if(b.action==='delete')patch={active:false,warehouse_deleted_at:new Date().toISOString()};else if(b.action==='restore')patch={active:true,warehouse_deleted_at:null};else if(b.action==='enable'){if(target.warehouse_deleted_at)return reply({error:'Önce silinen hesabı geri yükleyin.'});patch={active:true}}else patch={active:false};
+const {error}=await db.from('studio_members').update(patch).eq('user_id',id).in('role',['user','warehouse_manager']);if(error)return reply({error:error.message});return reply({ok:true});
+}catch(e){console.error('warehouse member operation failed');return reply({error:'Kullanıcı işlemi tamamlanamadı.'},500)}
+});
