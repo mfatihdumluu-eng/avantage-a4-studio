@@ -1,0 +1,6 @@
+{
+  "buildCommand": "node scripts/build-depo.mjs",
+  "outputDirectory": "depo-dist",
+  "installCommand": "echo No dependencies to install",
+  "framework": null
+}
