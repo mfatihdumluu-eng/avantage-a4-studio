@@ -8,7 +8,7 @@ const files = [
   ['depo-siparis.html', 'index.html'],
   ...['app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png', 'app-icon.svg',
     'manifest.webmanifest', 'qrcode-generator.js', 'sw.js', 'zxing-LICENSE.txt',
-    'zxing-browser.min.js'].map(name => [name, name])
+    'zxing-browser.min.js', 'barcode-wasm-worker.js'].map(name => [name, name])
 ];
 
 // The standalone warehouse project must never publish unrelated work-center files.
